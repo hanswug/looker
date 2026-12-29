@@ -1,0 +1,7 @@
+.build/
+.DS_Store
+CLAUDE.local.md
+scene/out/
+# Our own notes
+/CLAUDE.md
+/shell-route.md
