@@ -65,6 +65,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
+    func applicationWillTerminate(_ notification: Notification) {
+        controller?.willTerminate()
+    }
+
     /// Never shown (accessory app), but RootView forwards unhandled key equivalents here
     /// so Copy/Paste/Undo reach the address field and WKWebView.
     private static func makeMainMenu() -> NSMenu {

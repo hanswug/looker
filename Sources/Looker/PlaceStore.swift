@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 import Foundation
 
+/// Saved reading place for a local file.
+/// For PDFs: `pageIndex` is the 0-based page, `pointX`/`pointY` the top-left point in page space, `scaleFactor` the zoom.
+/// For EPUBs: `pageIndex` is the spine index, `pointY` is the scroll fraction within the chapter (0...1), `scaleFactor` is `pageZoom`.
 struct DocumentPlace: Codable, Equatable, Sendable {
     var path: String
     var pageIndex: Int

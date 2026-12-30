@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 import AppKit
 import Carbon.HIToolbox
-import PDFKit
 import SwiftUI
 import UniformTypeIdentifiers
 import WebKit
@@ -47,6 +46,7 @@ final class BrowserController: NSObject, NSSearchFieldDelegate {
 
     private let findBar = NSView()
     private let findField = NSSearchField()
+    private let findCountLabel = NSTextField(labelWithString: "")
     private let contentContainer = NSView()
 
     init(panel: NSWindow, isPinned: Bool) {
@@ -93,6 +93,14 @@ final class BrowserController: NSObject, NSSearchFieldDelegate {
         for tab in tabs.items { tab.didHidePanel() }
     }
 
+    func focusSelectedTab() {
+        if tabs.selected.isHome {
+            focusAddressField()
+        } else if let target = tabs.selected.firstResponderView {
+            panel?.makeFirstResponder(target)
+        }
+    }
+
     func openFiles(_ urls: [URL]) {
         let supported = urls.filter(SupportedFile.existsAsSupportedFile)
         guard !supported.isEmpty else { return }
@@ -100,9 +108,7 @@ final class BrowserController: NSObject, NSSearchFieldDelegate {
             openFile(url, inNewTab: false)
         }
         onTakeKeyboard?()
-        if let target = tabs.selected.firstResponderView {
-            panel?.makeFirstResponder(target)
-        }
+        focusSelectedTab()
     }
 
     private func handleDroppedFiles(_ urls: [URL]) {
@@ -310,6 +316,13 @@ final class BrowserController: NSObject, NSSearchFieldDelegate {
         findField.delegate = self
         findField.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
+        findCountLabel.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
+        findCountLabel.textColor = .secondaryLabelColor
+        findCountLabel.lineBreakMode = .byClipping
+        findCountLabel.isHidden = true
+        findCountLabel.setContentHuggingPriority(.required, for: .horizontal)
+        findCountLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+
         let prev = NSButton()
         configureBarButton(prev, symbol: "chevron.up", tip: "Previous Match", action: #selector(findPrevious))
         let next = NSButton()
@@ -317,10 +330,11 @@ final class BrowserController: NSObject, NSSearchFieldDelegate {
         let done = NSButton()
         configureBarButton(done, symbol: "xmark", tip: "Close Find", action: #selector(closeFindBar))
 
-        let row = NSStackView(views: [findField, prev, next, done])
+        let row = NSStackView(views: [findField, findCountLabel, prev, next, done])
         row.orientation = .horizontal
         row.alignment = .centerY
         row.spacing = 6
+        row.detachesHiddenViews = true
         row.translatesAutoresizingMaskIntoConstraints = false
         findBar.addSubview(row)
 
@@ -409,6 +423,21 @@ final class BrowserController: NSObject, NSSearchFieldDelegate {
         return doc
     }
 
+    private func makeBookTab(url: URL) -> BookTab {
+        let book = BookTab(fileURL: url, placeStore: placeStore)
+        book.onChange = { [weak self] in self?.syncUI() }
+        book.onOpenWebLink = { [weak self] webURL in self?.openWebInNewTab(webURL, fromOpener: true) }
+        book.onDropFiles = { [weak self] urls in self?.handleDroppedFiles(urls) }
+        book.resultsView.onCancel = { [weak self] in self?.closeFindBar() }
+        book.onRequestFocus = { [weak self, weak book] view in
+            guard let self, let book, case .book(let selectedBook) = self.tabs.selected.kind,
+                  selectedBook === book
+            else { return }
+            self.panel?.makeFirstResponder(view)
+        }
+        return book
+    }
+
     private func mount(tab: Tab) {
         let view = tab.container
         view.translatesAutoresizingMaskIntoConstraints = false
@@ -473,12 +502,14 @@ final class BrowserController: NSObject, NSSearchFieldDelegate {
             selectCurrentTab(focus: true)
             return
         }
-        let doc = makeDocumentTab(url: url)
+        let kind: Tab.Kind = SupportedFile.isEPUB(url)
+            ? .book(makeBookTab(url: url))
+            : .document(makeDocumentTab(url: url))
         if !inNewTab && tabs.selected.isHome {
-            tabs.selected.replace(with: .document(doc))
+            tabs.selected.replace(with: kind)
             selectCurrentTab(focus: true)
         } else {
-            let tab = Tab(kind: .document(doc))
+            let tab = Tab(kind: kind)
             tabs.insertAfterSelected(tab, fromOpener: false)
             mount(tab: tab)
             selectCurrentTab(focus: true)
@@ -551,6 +582,12 @@ final class BrowserController: NSObject, NSSearchFieldDelegate {
 
         if !isEditingAddress {
             addressField.stringValue = tab.displayAddress(editing: false)
+        }
+        if let status = tab.findStatus, !findBar.isHidden {
+            findCountLabel.stringValue = status
+            findCountLabel.isHidden = false
+        } else {
+            findCountLabel.isHidden = true
         }
         updateSidebar()
     }
@@ -664,7 +701,7 @@ final class BrowserController: NSObject, NSSearchFieldDelegate {
     }
 
     @objc private func findFieldChanged() {
-        tabs.selected.find(findField.stringValue, backwards: false)
+        tabs.selected.find(findField.stringValue, backwards: false, incremental: true)
     }
 
     @objc private func findNext() {
@@ -751,6 +788,12 @@ final class BrowserController: NSObject, NSSearchFieldDelegate {
             if commandSelector == #selector(NSResponder.insertNewline(_:)) {
                 if NSEvent.modifierFlags.contains(.shift) { findPrevious() } else { findNext() }
                 return true
+            }
+            if commandSelector == #selector(NSResponder.moveDown(_:)) {
+                return tabs.selected.moveFindSelection(backwards: false)
+            }
+            if commandSelector == #selector(NSResponder.moveUp(_:)) {
+                return tabs.selected.moveFindSelection(backwards: true)
             }
             if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
                 closeFindBar()

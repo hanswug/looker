@@ -295,6 +295,16 @@ private final class SidebarTabRow: NSView {
                     systemSymbolName: isPDF ? "doc.richtext" : "photo", accessibilityDescription: nil)
                 iconView.contentTintColor = selected ? .alternateSelectedControlTextColor : .secondaryLabelColor
             }
+        case .book(let miniIcon):
+            if let miniIcon {
+                iconView.image = miniIcon
+                iconView.wantsLayer = true
+                iconView.layer?.cornerRadius = 2
+                iconView.layer?.masksToBounds = true
+            } else {
+                iconView.image = NSImage(systemSymbolName: "book.closed", accessibilityDescription: nil)
+                iconView.contentTintColor = selected ? .alternateSelectedControlTextColor : .secondaryLabelColor
+            }
         }
     }
 

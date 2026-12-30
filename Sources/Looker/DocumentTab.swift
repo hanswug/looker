@@ -58,21 +58,14 @@ final class DocumentTab: NSObject, PDFViewDelegate {
     private(set) var isShowingError = false
     private(set) var pageStatus: String?
     private(set) var miniIcon: NSImage?
+    private(set) var outlineRoot: OutlineNode?
 
     var onChange: (() -> Void)?
     var onOpenWebLink: ((URL) -> Void)?
     var onDropFiles: (([URL]) -> Void)?
     var onRequestFocus: ((NSView) -> Void)?
 
-    var hasOutline: Bool {
-        guard let doc = pdfView.document, !doc.isLocked else { return false }
-        return (doc.outlineRoot?.numberOfChildren ?? 0) > 0
-    }
-
-    var outlineRoot: PDFOutline? {
-        guard let doc = pdfView.document, !doc.isLocked else { return nil }
-        return doc.outlineRoot
-    }
+    var hasOutline: Bool { outlineRoot != nil }
 
     var firstResponderView: NSView {
         if passwordOverlay?.isHidden == false, let passwordField { return passwordField }
@@ -179,7 +172,8 @@ final class DocumentTab: NSObject, PDFViewDelegate {
         scheduleSave()
     }
 
-    func go(to outline: PDFOutline) {
+    func go(to node: OutlineNode) {
+        guard case .pdf(let outline) = node.target else { return }
         if let destination = outline.destination {
             pdfView.go(to: destination)
         } else if let action = outline.action as? PDFActionGoTo {
@@ -245,6 +239,7 @@ final class DocumentTab: NSObject, PDFViewDelegate {
 
         switch result {
         case .failure(let failure):
+            outlineRoot = nil
             showError(failure.message)
         case .success(let loaded):
             isImage = loaded.isImage
@@ -253,6 +248,7 @@ final class DocumentTab: NSObject, PDFViewDelegate {
             pdfView.document = loaded.document
 
             if loaded.document.isLocked {
+                outlineRoot = nil
                 showPasswordPrompt()
             } else {
                 revealDocument()
@@ -270,9 +266,11 @@ final class DocumentTab: NSObject, PDFViewDelegate {
         observeScrollView()
 
         if isImage {
+            outlineRoot = nil
             userZoomedImage = false
             fitImageToPane()
         } else if let doc = pdfView.document, doc.pageCount > 0 {
+            outlineRoot = doc.outlineRoot.flatMap(OutlineNode.from(pdfRoot:))
             if let saved = placeStore.place(for: canonicalURL) {
                 if saved.autoScales {
                     pdfView.autoScales = true
@@ -311,6 +309,7 @@ final class DocumentTab: NSObject, PDFViewDelegate {
             self.isAdjustingLayout = false
             self.hasSettled = true
             self.updateStatusAndSpot()
+            self.onRequestFocus?(self.pdfView)
             self.onChange?()
         }
     }
@@ -369,6 +368,9 @@ final class DocumentTab: NSObject, PDFViewDelegate {
 
     /// Reads any system image format with EXIF orientation applied and wraps it in a 1-page PDFDocument.
     private nonisolated static func makeImageDocument(from url: URL) -> PDFDocument? {
+        if SVGPicture.isSVG(url) {
+            return (try? Data(contentsOf: url)).flatMap(SVGPicture.document(from:))
+        }
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
         let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
         let pw = props?[kCGImagePropertyPixelWidth] as? Int ?? 0

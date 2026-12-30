@@ -34,16 +34,20 @@ enum WebNavigationDecision: Equatable, Sendable {
 }
 
 enum SupportedFile {
-    static let contentTypes: [UTType] = [.pdf, .image]
+    static let contentTypes: [UTType] = [.pdf, .image, .epub]
 
     static func isSupported(_ url: URL) -> Bool {
         guard url.isFileURL else { return false }
         guard let type = UTType(filenameExtension: url.pathExtension.lowercased()) else { return false }
-        return type.conforms(to: .pdf) || type.conforms(to: .image)
+        return type.conforms(to: .pdf) || type.conforms(to: .image) || type.conforms(to: .epub)
     }
 
     static func isPDF(_ url: URL) -> Bool {
         UTType(filenameExtension: url.pathExtension.lowercased())?.conforms(to: .pdf) == true
+    }
+
+    static func isEPUB(_ url: URL) -> Bool {
+        UTType(filenameExtension: url.pathExtension.lowercased())?.conforms(to: .epub) == true
     }
 
     static func canonical(_ url: URL) -> URL {
@@ -53,7 +57,9 @@ enum SupportedFile {
     static func existsAsSupportedFile(_ url: URL) -> Bool {
         guard isSupported(url) else { return false }
         var isDir: ObjCBool = false
-        return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) && !isDir.boolValue
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) else { return false }
+        // Let unpacked .epub folders open into BookTab so they show a clear folder error.
+        return !isDir.boolValue || isEPUB(url)
     }
 }
 

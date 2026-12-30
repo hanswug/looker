@@ -92,3 +92,43 @@ private func makeTempFolder() -> URL {
     #expect(reloaded.place(for: newURL)?.pageIndex == 17)
     #expect(reloaded.place(for: newURL)?.scaleFactor == 1.25)
 }
+
+@MainActor
+@Test func bookPlaceRoundTripAndOldPlacesJsonStillLoads() throws {
+    let folder = makeTempFolder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+
+    let pdfPath = folder.appendingPathComponent("old.pdf").path
+    let oldJSON = """
+    [
+      {
+        "autoScales": true,
+        "pageIndex": 4,
+        "path": "\(pdfPath)",
+        "pointX": 0,
+        "pointY": 720,
+        "scaleFactor": 1,
+        "updatedAt": 1000
+      }
+    ]
+    """
+    try Data(oldJSON.utf8).write(to: folder.appendingPathComponent("places.json"))
+
+    let store = PlaceStore(folder: folder)
+    let legacy = store.place(for: URL(fileURLWithPath: pdfPath))
+    #expect(legacy?.pageIndex == 4)
+    #expect(legacy?.autoScales == true)
+
+    let bookURL = folder.appendingPathComponent("novel.epub")
+    store.save(DocumentPlace(
+        path: bookURL.path, pageIndex: 7, pointX: 0, pointY: 0.42,
+        scaleFactor: 1.25, autoScales: false, updatedAt: Date(timeIntervalSince1970: 3000)))
+
+    let reloaded = PlaceStore(folder: folder)
+    let loadedBook = reloaded.place(for: bookURL)
+    #expect(loadedBook?.pageIndex == 7)
+    #expect(loadedBook?.pointY == 0.42)
+    #expect(loadedBook?.scaleFactor == 1.25)
+    #expect(reloaded.place(for: URL(fileURLWithPath: pdfPath))?.pageIndex == 4)
+}

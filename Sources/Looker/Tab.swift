@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0-only
 import AppKit
-import PDFKit
 
-/// A tab is plainly one of home, web, or document.
+/// A tab is plainly one of home, web, document, or book.
 @MainActor
 final class Tab: Identifiable {
     enum Kind {
         case home(NSView)
         case web(WebTab)
         case document(DocumentTab)
+        case book(BookTab)
     }
 
     let id = UUID()
@@ -26,8 +26,10 @@ final class Tab: Identifiable {
     }
 
     var isDocument: Bool {
-        if case .document = kind { return true }
-        return false
+        switch kind {
+        case .document, .book: true
+        case .home, .web: false
+        }
     }
 
     var title: String {
@@ -35,6 +37,7 @@ final class Tab: Identifiable {
         case .home: "New Tab"
         case .web(let web): web.title
         case .document(let doc): doc.title
+        case .book(let book): book.title
         }
     }
 
@@ -43,12 +46,16 @@ final class Tab: Identifiable {
         case .home: nil
         case .web(let web): web.url
         case .document(let doc): doc.fileURL
+        case .book(let book): book.fileURL
         }
     }
 
     var canonicalFileURL: URL? {
-        if case .document(let doc) = kind { return doc.canonicalURL }
-        return nil
+        switch kind {
+        case .document(let doc): doc.canonicalURL
+        case .book(let book): book.canonicalURL
+        case .home, .web: nil
+        }
     }
 
     var isLoading: Bool {
@@ -56,17 +63,24 @@ final class Tab: Identifiable {
         case .home: false
         case .web(let web): web.isLoading
         case .document(let doc): doc.isLoading
+        case .book(let book): book.isLoading
         }
     }
 
     var canGoBack: Bool {
-        if case .web(let web) = kind { return web.canGoBack }
-        return false
+        switch kind {
+        case .web(let web): web.canGoBack
+        case .book(let book): book.canGoBack
+        case .home, .document: false
+        }
     }
 
     var canGoForward: Bool {
-        if case .web(let web) = kind { return web.canGoForward }
-        return false
+        switch kind {
+        case .web(let web): web.canGoForward
+        case .book(let book): book.canGoForward
+        case .home, .document: false
+        }
     }
 
     var isShowingError: Bool {
@@ -74,6 +88,7 @@ final class Tab: Identifiable {
         case .home: false
         case .web(let web): web.isShowingError
         case .document(let doc): doc.isShowingError
+        case .book(let book): book.isShowingError
         }
     }
 
@@ -82,6 +97,7 @@ final class Tab: Identifiable {
         case .home: false
         case .web(let web): !web.isShowingError && (web.url.map(Address.isWebURL) ?? false)
         case .document(let doc): !doc.isShowingError
+        case .book(let book): !book.isShowingError
         }
     }
 
@@ -90,6 +106,7 @@ final class Tab: Identifiable {
         case .home: false
         case .web(let web): web.url.map(Address.isWebURL) ?? false
         case .document(let doc): !doc.isShowingError
+        case .book(let book): !book.isShowingError
         }
     }
 
@@ -98,17 +115,29 @@ final class Tab: Identifiable {
         case .home: false
         case .web: true
         case .document(let doc): !doc.isShowingError && doc.pageStatus != nil
+        case .book(let book): !book.isShowingError
         }
     }
 
     var pageStatus: String? {
-        if case .document(let doc) = kind { return doc.pageStatus }
+        switch kind {
+        case .document(let doc): doc.pageStatus
+        case .book(let book): book.pageStatus
+        case .home, .web: nil
+        }
+    }
+
+    var findStatus: String? {
+        if case .book(let book) = kind { return book.findStatus }
         return nil
     }
 
-    var outlineRoot: PDFOutline? {
-        if case .document(let doc) = kind { return doc.outlineRoot }
-        return nil
+    var outlineRoot: OutlineNode? {
+        switch kind {
+        case .document(let doc): doc.outlineRoot
+        case .book(let book): book.outlineRoot
+        case .home, .web: nil
+        }
     }
 
     var firstResponderView: NSView? {
@@ -116,6 +145,7 @@ final class Tab: Identifiable {
         case .home: nil
         case .web(let web): web.webView
         case .document(let doc): doc.firstResponderView
+        case .book(let book): book.firstResponderView
         }
     }
 
@@ -123,6 +153,7 @@ final class Tab: Identifiable {
         case home
         case web(favicon: NSImage?, title: String, url: URL?)
         case document(miniIcon: NSImage?, isPDF: Bool)
+        case book(miniIcon: NSImage?)
     }
 
     var sidebarIcon: SidebarIcon {
@@ -130,6 +161,7 @@ final class Tab: Identifiable {
         case .home: .home
         case .web(let web): .web(favicon: web.favicon, title: web.title, url: web.url)
         case .document(let doc): .document(miniIcon: doc.miniIcon, isPDF: SupportedFile.isPDF(doc.fileURL))
+        case .book(let book): .book(miniIcon: book.miniIcon)
         }
     }
 
@@ -144,6 +176,12 @@ final class Tab: Identifiable {
             }
         case .document(let doc):
             "\(doc.title)\n\(doc.fileURL.path)"
+        case .book(let book):
+            if book.authors.isEmpty {
+                "\(book.title)\n\(book.fileURL.path)"
+            } else {
+                "\(book.title)\n\(book.authors.joined(separator: ", "))\n\(book.fileURL.path)"
+            }
         }
     }
 
@@ -152,6 +190,7 @@ final class Tab: Identifiable {
         case .home: ""
         case .web(let web): web.url?.absoluteString ?? ""
         case .document(let doc): editing ? doc.fileURL.path : doc.fileURL.lastPathComponent
+        case .book(let book): editing ? book.fileURL.path : book.title
         }
     }
 
@@ -167,6 +206,7 @@ final class Tab: Identifiable {
         case .home: break
         case .web(let web): web.setActive(active)
         case .document(let doc): if !active { doc.savePlaceNow() }
+        case .book(let book): if !active { book.savePlaceNow() }
         }
     }
 
@@ -175,6 +215,7 @@ final class Tab: Identifiable {
         case .home: break
         case .web(let web): web.pauseMedia()
         case .document(let doc): doc.savePlaceNow()
+        case .book(let book): book.savePlaceNow()
         }
     }
 
@@ -183,14 +224,28 @@ final class Tab: Identifiable {
         container.removeFromSuperview()
     }
 
-    func goBack() { if case .web(let web) = kind { web.goBack() } }
-    func goForward() { if case .web(let web) = kind { web.goForward() } }
+    func goBack() {
+        switch kind {
+        case .web(let web): web.goBack()
+        case .book(let book): book.goBack()
+        case .home, .document: break
+        }
+    }
+
+    func goForward() {
+        switch kind {
+        case .web(let web): web.goForward()
+        case .book(let book): book.goForward()
+        case .home, .document: break
+        }
+    }
 
     func reloadOrStop() {
         switch kind {
         case .home: break
         case .web(let web): web.reloadOrStop()
         case .document(let doc): doc.reload()
+        case .book(let book): book.reload()
         }
     }
 
@@ -199,6 +254,7 @@ final class Tab: Identifiable {
         case .home: break
         case .web(let web): web.reload()
         case .document(let doc): doc.reload()
+        case .book(let book): book.reload()
         }
     }
 
@@ -207,6 +263,7 @@ final class Tab: Identifiable {
         case .home: break
         case .web(let web): web.zoomIn()
         case .document(let doc): doc.zoomIn()
+        case .book(let book): book.zoomIn()
         }
     }
 
@@ -215,6 +272,7 @@ final class Tab: Identifiable {
         case .home: break
         case .web(let web): web.zoomOut()
         case .document(let doc): doc.zoomOut()
+        case .book(let book): book.zoomOut()
         }
     }
 
@@ -223,19 +281,30 @@ final class Tab: Identifiable {
         case .home: break
         case .web(let web): web.resetZoom()
         case .document(let doc): doc.resetZoom()
+        case .book(let book): book.resetZoom()
         }
     }
 
-    func find(_ query: String, backwards: Bool) {
+    func find(_ query: String, backwards: Bool, incremental: Bool = false) {
         switch kind {
         case .home: break
         case .web(let web): web.find(query, backwards: backwards)
         case .document(let doc): doc.find(query, backwards: backwards)
+        case .book(let book): book.find(query, backwards: backwards, incremental: incremental)
         }
     }
 
-    func go(to outline: PDFOutline) {
-        if case .document(let doc) = kind { doc.go(to: outline) }
+    func moveFindSelection(backwards: Bool) -> Bool {
+        if case .book(let book) = kind { return book.moveFindSelection(backwards: backwards) }
+        return false
+    }
+
+    func go(to outline: OutlineNode) {
+        switch kind {
+        case .document(let doc): doc.go(to: outline)
+        case .book(let book): book.go(to: outline)
+        case .home, .web: break
+        }
     }
 
     private func teardownContent() {
@@ -243,6 +312,7 @@ final class Tab: Identifiable {
         case .home(let view): view.removeFromSuperview()
         case .web(let web): web.close()
         case .document(let doc): doc.close()
+        case .book(let book): book.close()
         }
     }
 
@@ -251,6 +321,7 @@ final class Tab: Identifiable {
         case .home(let view): view
         case .web(let web): web.container
         case .document(let doc): doc.container
+        case .book(let book): book.container
         }
     }
 

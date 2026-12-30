@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
 import AppKit
-import PDFKit
 
 enum DropFiles {
     static func supportedURLs(from info: any NSDraggingInfo) -> [URL] {
@@ -60,14 +59,31 @@ final class TitleBarView: NSVisualEffectView {
     }
 }
 
-/// Native outline popover for a PDF's table of contents.
+@MainActor
+private final class OutlineView: NSOutlineView {
+    var onActivateSelected: (() -> Void)?
+    var onCancel: (() -> Void)?
+
+    override func keyDown(with event: NSEvent) {
+        switch event.keyCode {
+        case 36, 76: // Return, Keypad Enter
+            onActivateSelected?()
+        case 53: // Escape
+            onCancel?()
+        default:
+            super.keyDown(with: event)
+        }
+    }
+}
+
+/// Native outline popover for a PDF's or EPUB's table of contents.
 @MainActor
 final class OutlinePopover: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate {
     private let popover = NSPopover()
     private let scrollView = NSScrollView()
-    private let outlineView = NSOutlineView()
-    private var root: PDFOutline?
-    private var onSelect: ((PDFOutline) -> Void)?
+    private let outlineView = OutlineView()
+    private var root: OutlineNode?
+    private var onSelect: ((OutlineNode) -> Void)?
 
     override init() {
         super.init()
@@ -82,6 +98,8 @@ final class OutlinePopover: NSObject, NSOutlineViewDataSource, NSOutlineViewDele
         outlineView.delegate = self
         outlineView.target = self
         outlineView.action = #selector(rowClicked)
+        outlineView.onActivateSelected = { [weak self] in self?.activateSelectedRow() }
+        outlineView.onCancel = { [weak self] in self?.close() }
 
         scrollView.documentView = outlineView
         scrollView.hasVerticalScroller = true
@@ -94,7 +112,7 @@ final class OutlinePopover: NSObject, NSOutlineViewDataSource, NSOutlineViewDele
         popover.behavior = .transient
     }
 
-    func toggle(root: PDFOutline, relativeTo view: NSView, onSelect: @escaping (PDFOutline) -> Void) {
+    func toggle(root: OutlineNode, relativeTo view: NSView, onSelect: @escaping (OutlineNode) -> Void) {
         if popover.isShown {
             popover.performClose(nil)
             return
@@ -106,25 +124,29 @@ final class OutlinePopover: NSObject, NSOutlineViewDataSource, NSOutlineViewDele
         outlineView.reloadData()
 
         // Expand the first level if all resulting rows fit comfortably inside the popover limit.
-        let topCount = root.numberOfChildren
+        let topCount = root.children.count
         var expandedTotal = topCount
-        for i in 0..<topCount {
-            expandedTotal += root.child(at: i)?.numberOfChildren ?? 0
+        for child in root.children {
+            expandedTotal += child.children.count
         }
-        if expandedTotal <= 16 {
-            for i in 0..<topCount {
-                if let child = root.child(at: i) {
-                    outlineView.expandItem(child)
-                }
+        if expandedTotal <= 18 {
+            for child in root.children where !child.children.isEmpty {
+                outlineView.expandItem(child)
             }
         }
 
-        outlineView.layoutSubtreeIfNeeded()
         let rows = outlineView.numberOfRows
-        let contentHeight: CGFloat = rows > 0
-            ? outlineView.rect(ofRow: rows - 1).maxY + 8
-            : 40
-        popover.contentSize = NSSize(width: 280, height: min(360, max(40, contentHeight)))
+        let contentHeight: CGFloat
+        if rows == 0 {
+            contentHeight = 40
+        } else if rows <= 30 {
+            outlineView.layoutSubtreeIfNeeded()
+            contentHeight = outlineView.rect(ofRow: rows - 1).maxY + 8
+        } else {
+            contentHeight = CGFloat(rows) * (outlineView.rowHeight + outlineView.intercellSpacing.height) + 8
+        }
+        let maxHeight = min(440, max(200, (view.window?.frame.height ?? 500) - 80))
+        popover.contentSize = NSSize(width: 300, height: min(maxHeight, max(40, contentHeight)))
 
         // Reset scroll geometry so clicks hit the row under the pointer on subsequent opens.
         scrollView.contentView.scroll(to: .zero)
@@ -132,6 +154,7 @@ final class OutlinePopover: NSObject, NSOutlineViewDataSource, NSOutlineViewDele
 
         // NSButton is flipped, so maxY is its bottom edge (opens below the button, inside the pane).
         popover.show(relativeTo: view.bounds, of: view, preferredEdge: .maxY)
+        outlineView.window?.makeFirstResponder(outlineView)
     }
 
     func close() {
@@ -139,28 +162,43 @@ final class OutlinePopover: NSObject, NSOutlineViewDataSource, NSOutlineViewDele
     }
 
     @objc private func rowClicked() {
-        let row = outlineView.clickedRow
-        guard row >= 0, let item = outlineView.item(atRow: row) as? PDFOutline else { return }
+        activate(row: outlineView.clickedRow)
+    }
+
+    private func activateSelectedRow() {
+        activate(row: outlineView.selectedRow)
+    }
+
+    private func activate(row: Int) {
+        guard row >= 0, let item = outlineView.item(atRow: row) as? OutlineNode else { return }
+        if case .none = item.target, !item.children.isEmpty {
+            if outlineView.isItemExpanded(item) {
+                outlineView.collapseItem(item)
+            } else {
+                outlineView.expandItem(item)
+            }
+            return
+        }
         onSelect?(item)
         popover.performClose(nil)
     }
 
     func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
-        let node = (item as? PDFOutline) ?? root
-        return node?.numberOfChildren ?? 0
+        let node = (item as? OutlineNode) ?? root
+        return node?.children.count ?? 0
     }
 
     func outlineView(_ outlineView: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
-        let node = (item as? PDFOutline) ?? root
-        return node?.child(at: index) as Any
+        let node = (item as? OutlineNode) ?? root
+        return node?.children[index] as Any
     }
 
     func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool {
-        (item as? PDFOutline)?.numberOfChildren ?? 0 > 0
+        !((item as? OutlineNode)?.children.isEmpty ?? true)
     }
 
     func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
-        guard let outline = item as? PDFOutline else { return nil }
+        guard let outline = item as? OutlineNode else { return nil }
         let id = NSUserInterfaceItemIdentifier("cell")
         let cell = outlineView.makeView(withIdentifier: id, owner: self) as? NSTableCellView ?? {
             let v = NSTableCellView()
@@ -178,7 +216,7 @@ final class OutlinePopover: NSObject, NSOutlineViewDataSource, NSOutlineViewDele
             ])
             return v
         }()
-        cell.textField?.stringValue = outline.label ?? ""
+        cell.textField?.stringValue = outline.title
         return cell
     }
 }

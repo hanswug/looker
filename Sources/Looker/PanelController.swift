@@ -36,9 +36,7 @@ final class PanelController: NSObject, NSWindowDelegate {
             self?.dragPollTask = nil
         }
         browser.onTakeKeyboard = { [weak self] in
-            guard let self else { return }
-            self.panel.makeKeyAndOrderFront(nil)
-            self.panel.orderFrontRegardless()
+            self?.takeKeyboard()
         }
 
         NSWorkspace.shared.notificationCenter.addObserver(
@@ -60,6 +58,26 @@ final class PanelController: NSObject, NSWindowDelegate {
     func openFiles(_ urls: [URL]) {
         if !panel.isVisible { show() }
         browser.openFiles(urls)
+    }
+
+    func willTerminate() {
+        browser.didHide()
+    }
+
+    private func takeKeyboard() {
+        guard panel.isVisible else { return }
+        panel.makeKeyAndOrderFront(nil)
+        panel.orderFrontRegardless()
+        browser.focusSelectedTab()
+        // When triggered from performDragOperation, macOS's drag teardown returns key focus to
+        // the source app after the callback returns. Re-taking key on the next run-loop turn
+        // borrows the keyboard without activating Looker, so hiding still hands it back via Loan.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.panel.isVisible else { return }
+            self.panel.makeKeyAndOrderFront(nil)
+            self.panel.orderFrontRegardless()
+            self.browser.focusSelectedTab()
+        }
     }
 
     private func togglePin() {

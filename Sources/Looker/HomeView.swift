@@ -11,7 +11,6 @@ struct HomeView: View {
     private let columns = [GridItem(.adaptive(minimum: 108, maximum: 132), spacing: 16)]
 
     var body: some View {
-        let _ = store.thumbnailVersion
         Group {
             if store.sites.isEmpty {
                 VStack {
@@ -31,6 +30,7 @@ struct HomeView: View {
                             HomeTile(
                                 site: site,
                                 thumbnailURL: site.isFile ? store.thumbnailURL(for: site.id) : nil,
+                                thumbnailVersion: store.thumbnailVersion,
                                 onOpen: {
                                     if NSEvent.modifierFlags.contains(.command) {
                                         onOpenInNewTab(site)
@@ -55,6 +55,8 @@ struct HomeView: View {
 private struct HomeTile: View {
     let site: HomeSite
     let thumbnailURL: URL?
+    // The address stays the same when the picture arrives, so without this the tile isn't drawn again.
+    let thumbnailVersion: Int
     let onOpen: () -> Void
     let onOpenInNewTab: () -> Void
     let onRename: () -> Void
@@ -103,7 +105,7 @@ private struct HomeTile: View {
                 .fill(Color(nsColor: .controlBackgroundColor))
                 .frame(width: 56, height: 56)
                 .overlay {
-                    Image(systemName: SupportedFile.isPDF(site.url) ? "doc.richtext" : "photo")
+                    Image(systemName: fileSymbol)
                         .font(.system(size: 24, weight: .regular))
                         .foregroundStyle(.secondary)
                 }
@@ -121,6 +123,11 @@ private struct HomeTile: View {
                         .foregroundStyle(.white)
                 }
         }
+    }
+
+    private var fileSymbol: String {
+        if SupportedFile.isEPUB(site.url) { return "book.closed" }
+        return SupportedFile.isPDF(site.url) ? "doc.richtext" : "photo"
     }
 
     private var initial: String {

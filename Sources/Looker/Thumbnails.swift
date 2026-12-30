@@ -32,6 +32,17 @@ enum Thumbnails {
         }.value?.image
     }
 
+    /// Generates an in-memory mini icon from an EPUB's cover completely off the main thread.
+    static func miniIcon(for book: EpubBook) async -> NSImage? {
+        await Task.detached(priority: .utility) { () -> MiniIconBox? in
+            guard let data = book.coverImageData(),
+                  let cg = renderImageThumbnail(from: data, maxSize: 48)
+            else { return nil }
+            let size = NSSize(width: cg.width, height: cg.height)
+            return MiniIconBox(image: NSImage(cgImage: cg, size: size))
+        }.value?.image
+    }
+
     /// Generates a thumbnail off the main thread. Never called at launch so macOS never prompts unexpectedly.
     static func generate(for fileURL: URL, id: UUID, in folder: URL) async -> Bool {
         let destination = url(for: id, in: folder)
@@ -57,6 +68,12 @@ enum Thumbnails {
     private static func render(fileURL: URL, maxSize: Int) -> CGImage? {
         if SupportedFile.isPDF(fileURL) {
             return renderPDFPage(fileURL: fileURL, maxSize: maxSize)
+        }
+        if SupportedFile.isEPUB(fileURL) {
+            guard let book = try? EpubBook(url: fileURL),
+                  let data = book.coverImageData()
+            else { return nil }
+            return renderImageThumbnail(from: data, maxSize: maxSize)
         }
         return renderImageThumbnail(fileURL: fileURL, maxSize: maxSize)
     }
@@ -89,7 +106,19 @@ enum Thumbnails {
     }
 
     private static func renderImageThumbnail(fileURL: URL, maxSize: Int) -> CGImage? {
+        if SVGPicture.isSVG(fileURL) {
+            return (try? Data(contentsOf: fileURL)).flatMap { SVGPicture.thumbnail(from: $0, maxSize: maxSize) }
+        }
         guard let source = CGImageSourceCreateWithURL(fileURL as CFURL, nil) else { return nil }
+        return thumbnail(from: source, maxSize: maxSize)
+    }
+
+    private static func renderImageThumbnail(from data: Data, maxSize: Int) -> CGImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        return thumbnail(from: source, maxSize: maxSize)
+    }
+
+    private static func thumbnail(from source: CGImageSource, maxSize: Int) -> CGImage? {
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
